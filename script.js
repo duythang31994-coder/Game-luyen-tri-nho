@@ -148,6 +148,17 @@
         "No Ấm", "Hạnh Phúc", "Bình Yên", "An Khang", "Thịnh Vượng",
         "Phát Tài", "Phát Lộc", "Trường Thọ", "Sức Khỏe", "Dẻo Dai"
     ];
+    // Loại bỏ từ trùng lặp trong kho từ
+    const UNIQUE_WORDS = [...new Set(WORD_DATABASE)];
+
+    function shuffleArray(arr) {
+        const a = [...arr];
+        for (let i = a.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [a[i], a[j]] = [a[j], a[i]];
+        }
+        return a;
+    }
 
     // ==========================================================================
     // 1. SETTINGS MANAGER
@@ -337,7 +348,7 @@
 
         static generate(opType) {
             let actualOp = opType;
-            if (opType === 'mix' || opType === 'div') {
+            if (opType === 'mix') {
                 const ops = ['add', 'sub', 'mul'];
                 actualOp = ops[this.getRandomInt(0, ops.length - 1)];
             }
@@ -358,6 +369,13 @@
                     answer = num1 - num2;
                     symbol = '-';
                     name = 'Phép Trừ (1 Chữ Số)';
+                    break;
+                case 'div':
+                    num2 = this.getRandomInt(1, 9);
+                    answer = this.getRandomInt(0, 9);
+                    num1 = num2 * answer;
+                    symbol = '÷';
+                    name = 'Phép Chia';
                     break;
                 case 'mul':
                 default:
@@ -657,7 +675,8 @@
 
             const now = new Date();
             const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-            const startOfWeek = new Date(now.setDate(now.getDate() - now.getDay() + (now.getDay() === 0 ? -6 : 1))).setHours(0, 0, 0, 0);
+            const mondayOffset = now.getDay() === 0 ? 6 : now.getDay() - 1;
+            const startOfWeek = new Date(now.getFullYear(), now.getMonth(), now.getDate() - mondayOffset).getTime();
             const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
 
             const filteredHistory = history.filter(item => {
@@ -668,7 +687,7 @@
                 return true;
             });
 
-            const targetList = filteredHistory.length > 0 ? filteredHistory : history;
+            const targetList = filteredHistory;
 
             let totalQ = 0, totalCorrect = 0, totalTime = 0;
             targetList.forEach(item => {
@@ -814,8 +833,10 @@
             document.getElementById('brand-home-btn')?.addEventListener('click', () => {
                 if (this.quizState.active || this.wordMemoryState.active) {
                     if (confirm('Bạn có chắc muốn thoát phiên làm bài hiện tại?')) {
-                        clearInterval(this.quizState.timerInterval);
+                        clearInterval(this.quizState.sessionTimerInterval);
                         clearInterval(this.wordMemoryState.memorizeTimer);
+                        this.quizState.active = false;
+                        this.wordMemoryState.active = false;
                         this.switchScreen('home');
                     }
                 } else {
@@ -1175,9 +1196,9 @@
 
             const newSettings = {
                 defaultOp: activeOpBtn ? activeOpBtn.dataset.setOp : 'mix',
-                defaultQCount: activeCountBtn ? parseInt(activeCountBtn.dataset.setCount, 10) : 40,
-                defaultTimeLimit: activeTimeBtn ? parseInt(activeTimeBtn.dataset.setTime, 10) : 15,
-                soundEnabled: soundToggle ? soundToggle.checked : true
+                defaultQCount: activeCountBtn ? parseInt(activeCountBtn.dataset.setCount, 10) : 10,
+                defaultTimeLimit: activeTimeBtn ? parseInt(activeTimeBtn.dataset.setTime, 10) : 10,
+                soundEnabled: soundToggle ? soundToggle.checked : false
             };
 
             SettingsManager.saveSettings(newSettings);
@@ -1202,20 +1223,11 @@
             }
         }
 
-        setUserAnswer(val) {
-            this.quizState.userAnswerInput = val;
-            const previewEl = document.getElementById('user-answer-preview');
-            if (previewEl) {
-                if (val === '') previewEl.innerHTML = `<span class="placeholder">Nhập hoặc vẽ câu trả lời...</span>`;
-                else previewEl.textContent = val;
-            }
-        }
-
         // ==========================================================================
         // 7. WORD MEMORY ENGINE
         // ==========================================================================
         startWordMemoryTest() {
-            const shuffled = [...WORD_DATABASE].sort(() => 0.5 - Math.random());
+            const shuffled = shuffleArray(UNIQUE_WORDS);
             const selected20 = shuffled.slice(0, 20);
 
             this.wordMemoryState = {
@@ -1304,20 +1316,19 @@
                 userEnteredWords.push(inp.value.trim());
             });
 
-            const normalize = (str) => str.toLowerCase().replace(/\s+/g, ' ').trim();
+            const normalize = (str) => str.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase().replace(/\s+/g, ' ').trim();
             const originalNormalized = this.wordMemoryState.currentWords.map(w => normalize(w));
 
             // Track matched target indices to prevent double-matching
             const matchedTargetIndices = new Set();
 
-            userEnteredWords.forEach(userVal => {
+            const rowIsMatch = userEnteredWords.map(userVal => {
                 const userNorm = normalize(userVal);
-                if (userNorm !== '') {
-                    const targetIdx = originalNormalized.findIndex((origNorm, idx) => !matchedTargetIndices.has(idx) && origNorm === userNorm);
-                    if (targetIdx !== -1) {
-                        matchedTargetIndices.add(targetIdx);
-                    }
-                }
+                if (userNorm === '') return false;
+                const targetIdx = originalNormalized.findIndex((origNorm, idx) => !matchedTargetIndices.has(idx) && origNorm === userNorm);
+                if (targetIdx === -1) return false;
+                matchedTargetIndices.add(targetIdx);
+                return true;
             });
 
             const correctCount = matchedTargetIndices.size;
@@ -1325,10 +1336,8 @@
 
             this.wordMemoryState.currentWords.forEach((targetWord, idx) => {
                 const userVal = userEnteredWords[idx] || '';
-                const userNorm = normalize(userVal);
-
-                // Match is true if user entered any word that belongs to original word list (order-independent)
-                const isMatch = userNorm !== '' && originalNormalized.includes(userNorm);
+                // Đúng nếu từ ở ô này khớp một từ gốc chưa được tính (không phụ thuộc thứ tự, không tính trùng)
+                const isMatch = rowIsMatch[idx] === true;
 
                 comparisonList.push({
                     targetWord,
@@ -1507,7 +1516,7 @@
 
         skipCurrentQuestion() {
             if (this.quizState.isTransitioning) return;
-            this.evaluateAnswerAndShowFeedback('Bỏ qua');
+            this.evaluateAnswerAndShowFeedback('Bỏ qua', null, null, true);
         }
 
         async submitCurrentAnswer() {
@@ -1524,7 +1533,7 @@
             this.evaluateAnswerAndShowFeedback(this.quizState.userAnswerInput);
         }
 
-        evaluateAnswerAndShowFeedback(submittedValStr, clickedMcqBtn = null, allMcqBtns = null) {
+        evaluateAnswerAndShowFeedback(submittedValStr, clickedMcqBtn = null, allMcqBtns = null, isSkip = false) {
             if (this.quizState.isTransitioning) return;
             this.quizState.isTransitioning = true;
 
@@ -1593,31 +1602,21 @@
                     }
                 }
 
-                this.showEncouragementToast('💪 Gần đúng rồi! Thử lại nhé!');
+                this.showEncouragementToast(isSkip ? `⏭️ Đáp án là ${q.answer}` : `💪 Chưa đúng! Đáp án là ${q.answer}`);
 
                 this.quizState.wrongCount++;
                 this.quizState.currentStreak = 0;
 
                 this.quizState.userAnswers.push({
                     question: q.exprStr, opName: q.opName, correctAnswer: q.answer,
-                    userAnswer: submittedValStr, isCorrect: false, isTimeout: false,
+                    userAnswer: submittedValStr, isCorrect: false, isTimeout: false, isSkipped: isSkip,
                     timeSpentSec: parseFloat(((Date.now() - this.quizState.questionStartTime) / 1000).toFixed(1))
                 });
 
-                // Hiển thị trạng thái đỏ và đáp án đúng trong 900ms trước khi cho nhập lại
+                // Hiển thị trạng thái đỏ và đáp án đúng rồi chuyển sang câu tiếp theo
                 setTimeout(() => {
-                    this.quizState.isTransitioning = false;
-                    this.quizState.userAnswerInput = '';
-                    const prevEl = document.getElementById('user-answer-preview');
-                    if (prevEl) {
-                        prevEl.classList.remove('incorrect', 'correct');
-                        prevEl.innerHTML = `<span class="placeholder">Nhập câu trả lời...</span>`;
-                    }
-                    if (card) card.classList.remove('wrong-flash', 'correct-flash');
-                    if (allMcqBtns) {
-                        allMcqBtns.forEach(btn => btn.classList.remove('correct', 'incorrect'));
-                    }
-                }, 900);
+                    this.loadQuestion(this.quizState.currentQIndex + 1);
+                }, 1500);
             }
         }
 
@@ -1717,9 +1716,9 @@
             const xpEl = document.getElementById('gami-xp-val');
             const bestEl = document.getElementById('gami-best-val');
 
-            if (streakEl) streakEl.textContent = `${bestStreak > 0 ? bestStreak : 5} câu`;
+            if (streakEl) streakEl.textContent = bestStreak > 0 ? `${bestStreak} câu` : '--';
             if (xpEl) xpEl.textContent = `${xpToday} XP`;
-            if (bestEl) bestEl.textContent = history.length > 0 ? `${history[0].correctCount}/${history[0].totalCount}` : '10/10';
+            if (bestEl) bestEl.textContent = history.length > 0 ? `${history[0].correctCount}/${history[0].totalQuestions}` : '--';
         }
 
         // ==========================================================================
@@ -1797,10 +1796,7 @@
                     }
                 });
 
-                const defaultTimes = [11, 10, 9.5, 9, 8.5, 8, 7.5];
-                const mathBestData = dayKeys.map((key, idx) => {
-                    return bestMathTimeByDay[key] !== undefined ? bestMathTimeByDay[key] : defaultTimes[idx];
-                });
+                const mathBestData = dayKeys.map(key => bestMathTimeByDay[key] !== undefined ? bestMathTimeByDay[key] : null);
 
                 if (this.chartInstance) {
                     this.chartInstance.destroy();
@@ -1891,10 +1887,7 @@
                     }
                 });
 
-                const defaultMemScores = [12, 14, 15, 16, 17, 18, 19];
-                const memScoreData = dayKeys.map((key, idx) => {
-                    return maxMemScoreByDay[key] !== undefined ? maxMemScoreByDay[key] : defaultMemScores[idx];
-                });
+                const memScoreData = dayKeys.map(key => maxMemScoreByDay[key] !== undefined ? maxMemScoreByDay[key] : null);
 
                 if (this.memoryChartInstance) {
                     this.memoryChartInstance.destroy();
